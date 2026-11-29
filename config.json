@@ -1,0 +1,22 @@
+{
+  "name": "trenet+-v3.5",
+  "arch": "trenet_plus",
+  "model": {
+    "vocab_size": 8256,
+    "dim": 640,
+    "n_layers": 20,
+    "n_heads": 10,
+    "ffn_hidden": 1920,
+    "kv_rank": 160,
+    "qk_nope_dim": 32,
+    "qk_rope_dim": 32,
+    "v_dim": 64,
+    "max_seq_len": 8192,
+    "val_residual": true,
+    "embed_skip": true,
+    "out_gate": true,
+    "short_conv": 4,
+    "ffn_type": "swiglu"
+  },
+  "max_context": 4096
+}
