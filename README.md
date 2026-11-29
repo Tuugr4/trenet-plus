@@ -30,6 +30,13 @@ Sohbet içi komutlar: `/yeni`, `/sicaklik 0.3`, `/dusun`, `/arac`, `/cik`
 
 ## Açık Türkçe benchmarklar (0-shot)
 
+Sonuçları kendi makinenizde doğrulamak için:
+
+```bash
+pip install datasets
+python eval/public_bench.py
+```
+
 | Test | Soru | Şans | v1.5 (25M) | v2.5 (55M) | **v3.5 (110M)** |
 |---|---:|---:|---:|---:|---:|
 | XCOPA-TR | 500 | %50.0 | %54.4 | %57.2 | **%58.2** |
