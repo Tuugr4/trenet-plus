@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sys
 import time
 
@@ -171,6 +172,92 @@ class ChatModel:
         return text
 
 
+# ── Terminal arayüzü (ekstra bağımlılık yok) ─────────────────────────────────
+def _enable_ansi():
+    if os.environ.get("NO_COLOR") or not sys.stdout.isatty():
+        return False
+    if os.name == "nt":
+        try:
+            os.system("")  # Windows 10/11 VT100 ANSI desteği
+        except Exception:
+            return False
+    return True
+
+
+_ANSI = _enable_ansi()
+
+
+def _c(code, text):
+    return f"\x1b[{code}m{text}\x1b[0m" if _ANSI else text
+
+
+ACCENT = lambda t: _c("38;5;209", t)        # sıcak mercan
+ACCENT_B = lambda t: _c("1;38;5;209", t)    # kalın mercan
+BOLD = lambda t: _c("1", t)
+DIM = lambda t: _c("2", t)
+TOOL_C = lambda t: _c("38;5;75", t)         # mavi araç etiketi
+OK_C = lambda t: _c("38;5;114", t)          # yeşil durum
+
+
+def _term_width():
+    return max(56, min(shutil.get_terminal_size((84, 24)).columns, 96))
+
+
+def _rule():
+    return DIM("─" * _term_width())
+
+
+def _print_banner(bot, temp, calc_on):
+    w = min(_term_width() - 2, 74)
+    dus_s = "zorunlu" if os.environ.get("TRENET_DUSUN") == "1" else "otomatik"
+    arac_s = "kapalı" if os.environ.get("TRENET_ARAC") == "0" else "açık"
+    dev_s = bot.dev.upper()
+    title = f" {bot.name} "
+    top = "╭─" + ACCENT_B(title) + DIM("─" * max(2, w - len(title) - 2) + "╮")
+    bot_line = DIM("╰" + "─" * (w - 1) + "╯")
+
+    def row(content, plain_len):
+        pad = max(0, w - 3 - plain_len)
+        return DIM("│ ") + content + (" " * pad) + DIM(" │")
+
+    p1 = f"{bot.model.num_params() / 1e6:.1f}M param · {dev_s} · bağlam {bot.max_ctx}"
+    p2 = f"temp {temp} · düşünme: {dus_s} · araçlar: {arac_s} · hesaplayıcı: {'açık' if calc_on else 'kapalı'}"
+    p3 = "/yardim komutlar · /yeni temizle · /cik çıkış"
+
+    print()
+    print(top)
+    print(row(BOLD(p1), len(p1)))
+    print(row(DIM(p2), len(p2)))
+    print(row(DIM(p3), len(p3)))
+    print(bot_line)
+    print()
+
+
+def _print_help():
+    cmds = [
+        ("/yeni", "Sohbet geçmişini temizle"),
+        ("/sicaklik <x>", "Örnekleme sıcaklığını ayarla (örn. /sicaklik 0.4)"),
+        ("/dusun", "Zorunlu <|think|> modunu aç/kapat"),
+        ("/arac", "Araçları (<|kod|>, <|ara|>, <|rastgele|>) aç/kapat"),
+        ("/durum", "Aktif oturum ayarlarını göster"),
+        ("/cik", "Oturumu kapat"),
+    ]
+    print()
+    for cmd, desc in cmds:
+        print(f"  {ACCENT(cmd.ljust(15))} {DIM(desc)}")
+    print()
+
+
+def _format_tool_block(ad, icerik, sonuc):
+    arg = icerik.strip().replace("\n", "; ")
+    if len(arg) > 68:
+        arg = arg[:65] + "..."
+    res = sonuc.strip().replace("\n", " ")
+    if len(res) > 90:
+        res = res[:87] + "..."
+    return f"\n  {TOOL_C('●')} {BOLD(ad)}{DIM('(' + arg + ')')}\n    {DIM('⎿  ' + res)}\n"
+
+
 class Akis:
     def __init__(self):
         self.dus = os.environ.get("TRENET_DUSUN") == "1"
@@ -180,26 +267,47 @@ class Akis:
         m = metin.replace("<|endoftext|>", "")
         m = re.sub(
             r"<\|(kod|ara|rastgele)\|>(.*?)<\|/\1\|><\|sonuc\|>(.*?)<\|/sonuc\|>",
-            lambda g: f"\n  [araç <|{g.group(1)}|>: {g.group(2).strip().replace(chr(10), '; ')} -> {g.group(3).strip()}]\n",
-            m, flags=re.S,
+            lambda g: _format_tool_block(g.group(1), g.group(2), g.group(3)),
+            m,
+            flags=re.S,
         )
-        m = re.sub(r"<\|(kod|ara|rastgele)\|>.*$", " [araç çalışıyor...]", m, flags=re.S)
+        m = re.sub(
+            r"<\|(kod|ara|rastgele)\|>.*$",
+            lambda g: f"\n  {TOOL_C('●')} {BOLD(g.group(1))} {DIM('çalışıyor...')}",
+            m,
+            flags=re.S,
+        )
         dus = self.dus or m.startswith("<|think|>")
         m = m.replace("<|think|>", "")
+        prefix = f"{ACCENT('●')} "
         if not dus:
-            return "trenet> " + m.lstrip("\n")
+            return prefix + m.lstrip("\n")
         if "<|/think|>" in m:
             once, sonra = m.split("<|/think|>", 1)
-            return "  (düşünüyor: " + once.strip() + ")\ntrenet> " + sonra.lstrip("\n")
-        return "  (düşünüyor: " + m
+            th_lines = "\n".join(f"  {DIM('│ ' + ln)}" for ln in once.strip().splitlines() if ln.strip())
+            th_block = f"  {DIM('düşünce')}\n{th_lines}\n\n" if th_lines else ""
+            return th_block + prefix + sonra.lstrip("\n")
+        th_lines = "\n".join(f"  {DIM('│ ' + ln)}" for ln in m.splitlines())
+        return f"  {DIM('düşünüyor...')}\n{th_lines}"
 
     def __call__(self, metin):
         g = self.gorunur(metin)
-        if not g.startswith(self.yazilan):
-            print("\r" + " " * len(self.yazilan) + "\r", end="")
-            self.yazilan = ""
-        print(g[len(self.yazilan):], end="", flush=True)
-        self.yazilan = g
+        if g.startswith(self.yazilan):
+            print(g[len(self.yazilan):], end="", flush=True)
+            self.yazilan = g
+        elif "\n" not in self.yazilan:
+            print("\r" + " " * len(self.yazilan) + "\r" + g, end="", flush=True)
+            self.yazilan = g
+        else:
+            # Çok satırlı blok yeniden biçimlendiğinde sadece yeni kısmı yaz
+            common = 0
+            for a, b in zip(self.yazilan, g):
+                if a != b:
+                    break
+                common += 1
+            if common < len(g):
+                print(g[common:], end="", flush=True)
+                self.yazilan = g
 
 
 def main():
@@ -215,45 +323,58 @@ def main():
         os.environ["TRENET_DUSUN"] = "1"
     if args.aracsiz:
         os.environ["TRENET_ARAC"] = "0"
+
     bot = ChatModel(folder=args.model_dir, repo_id=args.repo)
     temp = args.temperature
     calc = None if args.no_calculator else ChatCalculator()
-    print(f"{bot.name} ({bot.model.num_params() / 1e6:.2f}M param, {bot.dev})")
-    print("komutlar: /yeni  /sicaklik <x>  /dusun  /arac  /cik\n")
+    _print_banner(bot, temp, calc is not None)
+
     history = []
     while True:
         try:
-            u = input("sen> ").strip()
+            print(_rule())
+            u = input(f"{ACCENT_B('❯')} ").strip()
         except (EOFError, KeyboardInterrupt):
+            print(f"\n{DIM('görüşürüz.')}")
             break
         if not u:
             continue
-        if u == "/cik":
+        if u in ("/cik", "/exit", "/q"):
+            print(DIM("görüşürüz."))
             break
+        if u in ("/yardim", "/help"):
+            _print_help()
+            continue
+        if u == "/durum":
+            dus_s = "zorunlu" if os.environ.get("TRENET_DUSUN") == "1" else "otomatik"
+            arac_s = "kapalı" if os.environ.get("TRENET_ARAC") == "0" else "açık"
+            print(f"  {DIM(f'tur={len(history)} · temp={temp} · düşünme={dus_s} · araçlar={arac_s}')}\n")
+            continue
         if u == "/yeni":
             history = []
             if calc is not None:
                 calc.reset()
-            print("(geçmiş silindi)\n")
+            print(f"  {OK_C('✓')} {DIM('sohbet geçmişi temizlendi')}\n")
             continue
         if u.startswith("/sicaklik"):
             try:
                 temp = float(u.split()[1])
-                print(f"(sıcaklık = {temp})\n")
+                print(f"  {OK_C('✓')} {DIM(f'sıcaklık = {temp}')}\n")
             except Exception:
-                print("Kullanım: /sicaklik 0.3\n")
+                print(f"  {DIM('Kullanım: /sicaklik 0.3')}\n")
             continue
         if u == "/dusun":
             cur = os.environ.get("TRENET_DUSUN") == "1"
             os.environ["TRENET_DUSUN"] = "0" if cur else "1"
-            print(f"(zorunlu düşünme = {'AÇIK' if not cur else 'OTOMATİK'})\n")
+            print(f"  {OK_C('✓')} {DIM('zorunlu düşünme = ' + ('AÇIK' if not cur else 'OTOMATİK'))}\n")
             continue
         if u == "/arac":
             cur = os.environ.get("TRENET_ARAC") == "0"
             os.environ["TRENET_ARAC"] = "1" if cur else "0"
-            print(f"(araçlar = {'AÇIK' if cur else 'KAPALI'})\n")
+            print(f"  {OK_C('✓')} {DIM('araçlar = ' + ('AÇIK' if cur else 'KAPALI'))}\n")
             continue
 
+        print()
         t0 = time.perf_counter()
         a = calc.respond(u) if calc is not None else None
         calculated = a is not None
@@ -261,14 +382,20 @@ def main():
             akis = Akis()
             a = bot.reply(history, u, temperature=temp, on_text=akis)
             print()
-            if akis.yazilan.startswith("  (düşünüyor") and "\ntrenet> " not in akis.yazilan:
-                print(f"trenet> {a}")
+            if not akis.yazilan.strip() or (
+                "düşünüyor" in akis.yazilan and f"{ACCENT('●')} " not in akis.yazilan
+            ):
+                print(f"{ACCENT('●')} {a}")
         else:
-            print(f"trenet> {a}")
+            print(f"{ACCENT('●')} {a}")
+
         dt = time.perf_counter() - t0
         n_tok = bot.last_n_tok or len(bot.tok.encode(a).ids)
-        src = "hesaplayıcı" if calculated else f"{n_tok / max(dt, 1e-6):.0f} tok/s"
-        print(f"        [{src}]\n")
+        meta = ["hesaplayıcı"] if calculated else [f"{n_tok / max(dt, 1e-6):.0f} tok/s", f"{n_tok} token", f"{dt:.1f}s"]
+        if not calculated and bot.last_tools:
+            meta.append("araç: " + ", ".join(ad for ad, _, _ in bot.last_tools))
+        print(f"  {DIM(' · '.join(meta))}\n")
+
         gecmis_a = bot.last_raw if (not calculated and bot.last_tools) else a
         if os.environ.get("TRENET_DUSUN") == "1" and not calculated and bot.last_thought:
             gecmis_a = f"<|think|>{bot.last_thought}<|/think|>\n{a}"
