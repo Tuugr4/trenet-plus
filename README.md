@@ -23,10 +23,43 @@ Sohbet içi komutlar: `/yeni`, `/sicaklik 0.3`, `/dusun`, `/arac`, `/cik`
 
 ## Kısaca
 
-- **Boyut:** ~110M parametre (çıkarım: 109.2M)
-- **Bağlam:** 4096 token
-- **Yapı:** Gated DeltaNet + Attention hibrit `TrenetPlus` (SwiGLU, RoPE, factorized embedding)
+- **Boyut:** 109.2M çıkarım / 115.2M toplam parametre (20 katman, `dim=640`, 10 head, `vocab=8256`)
+- **Bağlam:** 4096 token (RoPE 8192)
+- **Yapı:** `TrenetPlus` — MLA tarzı düşük-rank KV (`kv_rank=160`), `short_conv=4`, `val_residual`, `embed_skip`, `out_gate`, `SwiGLU`
 - **Araçlar:** Python sandbox (`<|kod|>`), Vikipedi araması (`<|ara|>`), rastgele (`<|rastgele|>`) ve isteğe bağlı `<|think|>`
+
+## Eğitim notları
+
+- **Toplam bütçe:** Yaklaşık **3.5 milyar token** (ön eğitim + 4096 bağlam uzatma + sohbet/araç SFT + DPO + ağırlık harmanlama/soup).
+- **Ön eğitim hızı (115.2M `TrenetPlus`, `bf16`):**
+  - **A100 80GB:** **~100K tok/s** (~132 TFLOPS, ~59.8 GB VRAM)
+  - **RTX 5070 Ti 16GB:** **~36K tok/s** (~48 TFLOPS, ~10.3 GB VRAM)
+- **Yaklaşık veri karışımı (izafi):**
+  - **Ön eğitim (~3.25B token):** Ağırlıklı temizlenmiş Türkçe web ve Vikipedi/ansiklopedi metinleri, kitap/makale, temel kod ve matematik.
+  - **SFT + DPO (~200M+ token):** Günlük Türkçe sohbet, çok turlu bağlam ve talimat takibi, kısa düşünme (`<|think|>`), araç kullanımı (`<|kod|>`, `<|ara|>`, `<|rastgele|>`), küçük bir İngilizce oranı (~%4–5) ve tercih optimizasyonu (DPO).
+
+**Ön eğitim kayıp özeti (~3.07B token):**
+
+| Adım | Token | `lm_loss` |
+|---:|---:|---:|
+| 500 | ~0.07B | 2.672 |
+| 2.000 | ~0.26B | 2.520 |
+| 6.000 | ~0.79B | 2.031 |
+| 12.000 | ~1.57B | 1.908 |
+| 18.000 | ~2.36B | 1.809 |
+| 23.387 | ~3.07B | **1.735** |
+
+Kendi ekran kartında mimarinin sentetik hızını ve VRAM kullanımını ölçmek için:
+
+```bash
+python bench_train.py
+```
+
+Birim testlerini çalıştırmak için:
+
+```bash
+pytest tests/
+```
 
 ## Açık Türkçe benchmarklar (0-shot)
 
